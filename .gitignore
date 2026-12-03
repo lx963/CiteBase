@@ -17,3 +17,7 @@ wheels/
 # Local tool output
 /.agent-tmp/
 /.statamcp/
+
+# Generated document index
+/backend/document_index.json
+/backend/.document_index.json.*.tmp

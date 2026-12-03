@@ -8,10 +8,17 @@ from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, StringConstraints
-from requests import RequestException, Timeout
+from requests import HTTPError, RequestException, Timeout
 
 from client import User
-from router import DocumentRouter
+from router import (
+    DEFAULT_INDEX,
+    DEFAULT_SOURCE,
+    EMBEDDING_MODEL,
+    DocumentRouter,
+    IndexNotReady,
+    initialize_index,
+)
 
 
 class SessionInput(BaseModel):
@@ -36,6 +43,12 @@ class SessionHistory(SessionInfo):
     history: list[ConversationTurn]
 
 
+class IndexInfo(BaseModel):
+    model: str
+    chunk_count: int
+    reused: bool
+
+
 @dataclass
 class Session:
     user: User
@@ -44,12 +57,13 @@ class Session:
 
 app = FastAPI(title="CiteBase")
 sessions: dict[UUID, Session] = {}
+initialization_lock = Lock()
 
 
 @lru_cache(maxsize=1)
 def get_router() -> DocumentRouter:
-    """首次创建会话时载入默认文档，供后续会话共享。"""
-    return DocumentRouter()
+    """返回使用同一个本地文档索引的问答路由。"""
+    return DocumentRouter(DEFAULT_SOURCE, index_path=DEFAULT_INDEX)
 
 
 def get_session(session_id: UUID) -> Session:
@@ -57,6 +71,27 @@ def get_session(session_id: UUID) -> Session:
     if session is None:
         raise HTTPException(status_code=404, detail="会话不存在")
     return session
+
+
+@app.post("/initialize")
+def initialize_documents() -> IndexInfo:
+    """将默认文档的全部文本块向量化，并保存到本地索引。"""
+    with initialization_lock:
+        try:
+            chunk_count, reused = initialize_index(DEFAULT_SOURCE, DEFAULT_INDEX)
+        except Timeout as error:
+            raise HTTPException(status_code=504, detail="向量化请求超时") from error
+        except HTTPError as error:
+            status = error.response.status_code if error.response is not None else None
+            detail = f"向量服务返回 HTTP {status}" if status is not None else "向量服务请求失败"
+            raise HTTPException(status_code=502, detail=detail) from error
+        except RequestException as error:
+            raise HTTPException(status_code=502, detail="向量服务请求失败") from error
+        except ValueError as error:
+            raise HTTPException(status_code=503, detail=str(error)) from error
+        except OSError as error:
+            raise HTTPException(status_code=503, detail="无法读取文档或保存向量索引") from error
+    return IndexInfo(model=EMBEDDING_MODEL, chunk_count=chunk_count, reused=reused)
 
 
 @app.post("/sessions", status_code=201)
@@ -78,10 +113,14 @@ def ask_question(session_id: UUID, payload: QuestionInput) -> ConversationTurn:
     with session.lock:
         try:
             answer = session.user.ask(payload.question)
+        except IndexNotReady as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
         except Timeout as error:
             raise HTTPException(status_code=504, detail="上游问答请求超时") from error
         except (RequestException, ValueError) as error:
             raise HTTPException(status_code=502, detail="上游问答请求失败") from error
+        except OSError as error:
+            raise HTTPException(status_code=503, detail="无法读取文档或向量索引") from error
     return ConversationTurn(question=payload.question, answer=answer)
 
 
