@@ -15,7 +15,7 @@ Python 代码可用 `from document_parser import parse_document, write_md_lines`
 
 ## 文档问答
 
-启动问答前，按 `.env.example` 在 `.env` 或环境变量中配置检索用的 `OPENROUTER_API_KEY`，以及回答用的 `LLM_BASE_URL`、`LLM_API_KEY` 和 `LLM_MODEL`。`LLM_BASE_URL` 填服务提供的 API 前缀，例如 `https://example.com/v1`，程序会拼接 `/chat/completions`。`--model` 可覆盖 `LLM_MODEL`。
+启动问答前，按 `.env.example` 在 `.env` 或环境变量中配置向量化用的 `SILICONFLOW_API_KEY`、重排序用的 `OPENROUTER_API_KEY`，以及回答用的 `LLM_BASE_URL`、`LLM_API_KEY` 和 `LLM_MODEL`。`LLM_BASE_URL` 填服务提供的 API 前缀，例如 `https://example.com/v1`，程序会拼接 `/chat/completions`。`--model` 可覆盖 `LLM_MODEL`。
 
 默认读取项目根目录的 `md_lines.json`，也可用 `--source` 直接传入 PDF、DOCX 或文本块 JSON。直接运行可逐轮输入问题，也可在命令里提出单个问题。
 
@@ -46,8 +46,13 @@ uv run fastapi dev backend/main.py
 
 | 接口 | 请求体 | 返回值 |
 | --- | --- | --- |
+| `POST /initialize` | 无 | 向量模型 `model`、文本块数量 `chunk_count`、是否复用已有索引 `reused` |
 | `POST /sessions` | `{}`，可选 `role` 和 `context` | `session_id` |
 | `POST /sessions/{session_id}/questions` | `{"question":"论文的主要结论是什么？"}` | `question`、`answer` |
 | `GET /sessions/{session_id}/history` | 无 | `session_id`、按顺序排列的 `history` |
+
+首次提问前执行 `POST /initialize`。它用 SiliconFlow 的 `BAAI/bge-m3` 分批生成全量向量，保存到 `backend/document_index.json`。索引可跨服务重启使用。更新 `md_lines.json` 后重新执行初始化。
+
+提问时只向量化当前问题，和本地文档向量计算余弦相似度。达到 `0.4` 的候选中最多取前 20 段重排序，再取排名前三的片段生成回答。
 
 连续提问时复用同一个 `session_id`。每个会话的历史独立保存在服务进程内存中，服务重启后清空。需要保留会话时使用单个 Uvicorn worker。
