@@ -51,8 +51,33 @@ uv run fastapi dev backend/main.py
 | `POST /sessions/{session_id}/questions` | `{"question":"论文的主要结论是什么？"}` | `question`、`answer` |
 | `GET /sessions/{session_id}/history` | 无 | `session_id`、按顺序排列的 `history` |
 
-首次提问前执行 `POST /initialize`。它用 SiliconFlow 的 `BAAI/bge-m3` 分批生成全量向量，保存到 `backend/document_index.json`。索引可跨服务重启使用。更新 `md_lines.json` 后重新执行初始化。
+首次提问前执行 `POST /initialize`。它用配置的向量模型（默认 SiliconFlow 的 `BAAI/bge-m3`）分批生成全量向量，保存到 `backend/document_index.json`。索引可跨服务重启使用。更新 `md_lines.json` 后重新执行初始化。
 
 提问时只向量化当前问题，和本地文档向量计算余弦相似度。达到 `0.4` 的候选中最多取前 20 段重排序，再取排名前三的片段生成回答。
 
 连续提问时复用同一个 `session_id`。每个会话的历史独立保存在服务进程内存中，服务重启后清空。需要保留会话时使用单个 Uvicorn worker。
+
+## Hugging Face 本地向量模型
+
+安装可选依赖（远程模式无需安装）：
+
+```sh
+uv sync --extra local
+```
+
+在 `.env` 中配置兼容 Sentence Transformers 的本地模型目录，或已经缓存的 Hugging Face 模型 ID：
+
+```dotenv
+EMBEDDING_PROVIDER=huggingface
+EMBEDDING_MODEL=/absolute/path/to/bge-m3
+EMBEDDING_DEVICE=cpu
+EMBEDDING_LOCAL_FILES_ONLY=true
+```
+
+也可以使用 `EMBEDDING_MODEL=BAAI/bge-m3`。首次下载时将 `EMBEDDING_LOCAL_FILES_ONLY=false`，下载完成后改回 `true` 即可离线加载；向量计算始终在本机执行。`EMBEDDING_DEVICE` 可设置为 `cuda` 或 `mps`，需安装对应设备支持的 PyTorch 并有足够内存。`EMBEDDING_REVISION` 可指定 Hugging Face commit SHA，固定模型版本。仅支持无需远程代码的 Sentence Transformers 模型。
+
+命令行使用 `uv run --extra local python main.py`，服务端使用 `uv run --extra local fastapi dev backend/main.py`。本地模式不需要 `SILICONFLOW_API_KEY`；重排序和回答仍使用原来的远程服务，需要对应密钥。
+
+服务端切换提供方、模型或版本后，重启服务并重新调用 `POST /initialize`。索引记录提供方、模型和版本，配置不匹配时会重新构建，旧的默认 SiliconFlow 索引仍可使用。替换同一路径中的模型文件时，应删除 `backend/document_index.json` 再初始化。进程内缓存并复用模型，修改模型文件后也需重启进程。
+
+开发验证：`uv run python -m unittest discover -s tests -v`（使用模拟模型，无需下载权重）。
