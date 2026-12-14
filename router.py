@@ -14,7 +14,7 @@ from lxml.etree import XMLSyntaxError
 from pypdf.errors import PyPdfError
 
 from api._common import PROJECT_ROOT
-from api.embed import OpenRouterEmbeddings, SiliconFlowEmbeddings
+from api.embed.config import DEFAULT_EMBEDDING_MODEL, EmbeddingConfig, Embeddings
 from api.embed.embedding_parser import EmbeddingResponseParser, TextEmbedding
 from api.embed.embedding_similarity import cosine_similarity
 from api.llm import ChatCompletions, ConversationTurn
@@ -24,7 +24,7 @@ from document_parser import parse_document
 
 DEFAULT_SOURCE = PROJECT_ROOT / "md_lines.json"
 DEFAULT_INDEX = PROJECT_ROOT / "backend" / "document_index.json"
-EMBEDDING_MODEL = "BAAI/bge-m3"
+EMBEDDING_MODEL = DEFAULT_EMBEDDING_MODEL
 EMBEDDING_BATCH_SIZE = 32
 RERANK_CANDIDATE_COUNT = 20
 ANSWER_EXCERPT_COUNT = 3
@@ -46,7 +46,7 @@ class RankedChunk(TypedDict):
 def rank_query(
     query: str,
     texts: Sequence[str],
-    client: OpenRouterEmbeddings | SiliconFlowEmbeddings,
+    client: Embeddings,
     *,
     min_similarity: float = -1.0,
 ) -> list[RankedChunk]:
@@ -111,14 +111,19 @@ def source_digest(texts: Sequence[str]) -> str:
     return sha256(json.dumps(texts, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
-def load_index(path: Path, texts: Sequence[str]) -> list[TextEmbedding]:
+def load_index(
+    path: Path, texts: Sequence[str], config: EmbeddingConfig | None = None,
+) -> list[TextEmbedding]:
     """读取与当前文本和模型匹配的索引，并按原文顺序配对。"""
+    config = config or EmbeddingConfig.from_settings()
     try:
         with _index_file_lock:
             payload = json.loads(path.read_text(encoding="utf-8"))
         if (
             not isinstance(payload, dict)
-            or payload.get("model") != EMBEDDING_MODEL
+            or payload.get("model") != config.model
+            or payload.get("embedding_config", EmbeddingConfig().index_identity())
+            != config.index_identity()
             or payload.get("source_sha256") != source_digest(texts)
         ):
             raise ValueError("索引与当前文档或模型不匹配")
@@ -127,17 +132,20 @@ def load_index(path: Path, texts: Sequence[str]) -> list[TextEmbedding]:
         raise IndexNotReady("文档向量索引未初始化或已过期，请先调用 POST /initialize") from error
 
 
-def initialize_index(source: Path, index_path: Path) -> tuple[int, bool]:
+def initialize_index(
+    source: Path, index_path: Path, config: EmbeddingConfig | None = None,
+) -> tuple[int, bool]:
     """分批生成全量向量，全部成功后原子替换索引。"""
+    config = config or EmbeddingConfig.from_settings()
     texts = load_chunks(source)
     if not texts or any(not text.strip() for text in texts):
         raise ValueError("待索引文档必须包含文本，且不能有空白文本块")
     try:
-        return len(load_index(index_path, texts)), True
+        return len(load_index(index_path, texts, config)), True
     except IndexNotReady:
         pass
 
-    client = SiliconFlowEmbeddings(model=EMBEDDING_MODEL)
+    client = config.create_client()
     data = []
     for offset in range(0, len(texts), EMBEDDING_BATCH_SIZE):
         batch = texts[offset:offset + EMBEDDING_BATCH_SIZE]
@@ -146,7 +154,10 @@ def initialize_index(source: Path, index_path: Path) -> tuple[int, bool]:
             {"index": offset + index, "embedding": record["embedding"]}
             for index, record in enumerate(records)
         )
-    payload = {"model": EMBEDDING_MODEL, "source_sha256": source_digest(texts), "data": data}
+    payload = {
+        "model": config.model, "embedding_config": config.index_identity(),
+        "source_sha256": source_digest(texts), "data": data,
+    }
     temporary_path = None
     try:
         with NamedTemporaryFile(
@@ -176,6 +187,7 @@ class DocumentRouter:
     ) -> None:
         if not -1 <= min_similarity <= 1:
             raise ValueError("最低余弦相似度必须介于 -1 和 1 之间")
+        self._embedding_config = EmbeddingConfig.from_settings()
         self._llm = ChatCompletions(model=model)
         self._source = source
         self._index_path = index_path
@@ -186,14 +198,14 @@ class DocumentRouter:
         if self._index_path is None and not self._texts:
             return []
         if self._index_path is not None:
-            records = load_index(self._index_path, load_chunks(self._source))
-            client = SiliconFlowEmbeddings(model=EMBEDDING_MODEL)
+            records = load_index(self._index_path, load_chunks(self._source), self._embedding_config)
+            client = self._embedding_config.create_client()
             query_vector = EmbeddingResponseParser.parse(question, client.embed(question))[0]["embedding"]
             return rank_records(
                 question, query_vector, records,
                 min_similarity=self._min_similarity, candidate_limit=RERANK_CANDIDATE_COUNT,
             )
-        client = SiliconFlowEmbeddings(model=EMBEDDING_MODEL)
+        client = self._embedding_config.create_client()
         return rank_query(question, self._texts, client, min_similarity=self._min_similarity)
 
     def answer(

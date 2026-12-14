@@ -12,3 +12,6 @@ dependencies = [
     "requests>=2.34.2",
     "uvicorn>=0.54.0",
 ]
+
+[project.optional-dependencies]
+local = ["sentence-transformers>=3.0,<6"]

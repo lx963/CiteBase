@@ -10,11 +10,11 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, StringConstraints
 from requests import HTTPError, RequestException, Timeout
 
+from api.embed.config import EmbeddingConfig
 from client import User
 from router import (
     DEFAULT_INDEX,
     DEFAULT_SOURCE,
-    EMBEDDING_MODEL,
     DocumentRouter,
     IndexNotReady,
     initialize_index,
@@ -78,7 +78,8 @@ def initialize_documents() -> IndexInfo:
     """将默认文档的全部文本块向量化，并保存到本地索引。"""
     with initialization_lock:
         try:
-            chunk_count, reused = initialize_index(DEFAULT_SOURCE, DEFAULT_INDEX)
+            config = EmbeddingConfig.from_settings()
+            chunk_count, reused = initialize_index(DEFAULT_SOURCE, DEFAULT_INDEX, config)
         except Timeout as error:
             raise HTTPException(status_code=504, detail="向量化请求超时") from error
         except HTTPError as error:
@@ -91,7 +92,7 @@ def initialize_documents() -> IndexInfo:
             raise HTTPException(status_code=503, detail=str(error)) from error
         except OSError as error:
             raise HTTPException(status_code=503, detail="无法读取文档或保存向量索引") from error
-    return IndexInfo(model=EMBEDDING_MODEL, chunk_count=chunk_count, reused=reused)
+    return IndexInfo(model=config.model, chunk_count=chunk_count, reused=reused)
 
 
 @app.post("/sessions", status_code=201)
