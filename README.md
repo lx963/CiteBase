@@ -1,23 +1,86 @@
 # CiteBase
 
-## 文档解析
+**用自己的文档回答问题。**
+
+CiteBase 把 PDF 和 Word 文档转换成可检索的文本块。每次提问时，它从文档中挑选与当前问题最相关的片段，再把这些片段交给你配置的模型生成回答。你可以用网页连续提问，也可以通过命令行或 API 调用。
+
+[界面预览](#界面预览) · [快速开始](#快速开始) · [命令行问答](#命令行问答) · [API](#api)
+
+## 界面预览
+
+![CiteBase 网页工作台，左侧为知识库文件列表，右侧显示示例问答](front/readme-workspace.png)
+
+工作台将文件列表和对话放在同一页。上图展示前端内置的差旅报销示例。
+
+<details>
+<summary>查看示例引用和文档摘录</summary>
+
+![点击示例回答中的引用后，界面弹出文档摘录](front/readme-reference.png)
+
+示例回答中的引用可以点击。当前的文件列表和引用预览使用内置演示数据，实际问答使用后端索引中的文档。
+
+</details>
+
+## 快速开始
+
+准备 Python 3.12+、uv、Node.js 20.9+ 和 npm。以下命令在项目根目录运行。
+
+### 1. 配置模型服务
+
+首次配置时，从模板创建 `.env`。
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+```
+
+| 环境变量 | 用途 |
+| --- | --- |
+| `SILICONFLOW_API_KEY` | 默认向量服务的密钥。使用 [Hugging Face 本地向量模型](#hugging-face-本地向量模型) 时可省略 |
+| `OPENROUTER_API_KEY` | 通过 OpenRouter 对检索结果重排序 |
+| `LLM_BASE_URL` | 回答模型的 OpenAI 兼容 API 前缀，例如 `https://example.com/v1` |
+| `LLM_API_KEY`、`LLM_MODEL` | 回答模型的 API 密钥和模型名称 |
+
+如果已有 `.env`，直接补齐对应配置。程序会在 `LLM_BASE_URL` 后拼接 `/chat/completions`。
+
+### 2. 准备文档
+
+仓库自带 `md_lines.json`，可以直接用它试跑。要让网页问答使用自己的文档，运行对应的转换命令。
 
 在项目根目录运行以下命令，将 PDF 或 Word 文档转换为检索脚本可直接读取的 UTF-8 字符串数组。
 
 ```powershell
 uv run python -m document_parser "论文.pdf"
-uv run python -m document_parser "论文.docx" -o "论文.md_lines.json" --max-chars 800
+uv run python -m document_parser "论文.docx" --max-chars 800
 ```
 
 默认写入当前目录的 `md_lines.json`，并替换同名文件。PDF 按页内空行分段，Word 按正文顺序读取段落和表格行。每块默认最多 500 个字符。扫描版 PDF 需先做 OCR，旧版 `.doc` 需先另存为 `.docx`。
 
 Python 代码可用 `from document_parser import parse_document, write_md_lines`。调用 `parse_document(path)` 返回文本块，调用 `write_md_lines(path, output)` 写入 JSON。
 
-## 文档问答
+### 3. 启动后端并初始化索引
 
-启动问答前，按 `.env.example` 在 `.env` 或环境变量中配置向量化用的 `SILICONFLOW_API_KEY`、重排序用的 `OPENROUTER_API_KEY`，以及回答用的 `LLM_BASE_URL`、`LLM_API_KEY` 和 `LLM_MODEL`。`LLM_BASE_URL` 填服务提供的 API 前缀，例如 `https://example.com/v1`，程序会拼接 `/chat/completions`。`--model` 可覆盖 `LLM_MODEL`。
+```powershell
+uv run fastapi dev backend/main.py
+```
 
-默认读取项目根目录的 `md_lines.json`，也可用 `--source` 直接传入 PDF、DOCX 或文本块 JSON。直接运行可逐轮输入问题，也可在命令里提出单个问题。
+保持后端运行，在另一个终端初始化索引。以后替换 `md_lines.json` 时重新执行这条命令。
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/initialize
+```
+
+### 4. 打开网页
+
+```powershell
+npm --prefix front ci
+npm --prefix front run dev
+```
+
+打开 [localhost:3000](http://localhost:3000)，点击「新建对话」，输入你想向文档提出的问题。前端默认连接 `http://127.0.0.1:8000`，可以在启动前设置 `CITEBASE_API_URL` 指向其他后端地址。
+
+## 命令行问答
+
+默认读取项目根目录的 `md_lines.json`，也可用 `--source` 直接传入 PDF、DOCX 或文本块 JSON。直接运行可逐轮输入问题，也可在命令里提出单个问题。`--model` 可覆盖 `LLM_MODEL`。
 
 ```powershell
 uv run python main.py
@@ -36,13 +99,9 @@ user = User(DocumentRouter("论文.pdf"), role="学术研究助理", context="�
 print(user.ask("论文的主要实证结论是什么？"))
 ```
 
-## FastAPI 问答接口
+## API
 
-沿用上面的 `.env` 配置，在项目根目录启动服务。接口默认读取 `md_lines.json`，可在 `http://127.0.0.1:8000/docs` 调试。
-
-```powershell
-uv run fastapi dev backend/main.py
-```
+后端启动后，可以在 [Swagger UI](http://127.0.0.1:8000/docs) 调试以下接口。
 
 | 接口 | 请求体 | 返回值 |
 | --- | --- | --- |
