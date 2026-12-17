@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 from api.embed.config import EmbeddingConfig
 from api.embed.embedding_parser import EmbeddingResponseParser
 from api.embed.local import HuggingFaceEmbeddings, _load_model
-from router import DocumentRouter, IndexNotReady, initialize_index, load_index, source_digest
+from backend.documents import DocumentService, IndexNotReady, initialize_index, load_index, source_digest
 
 
 class LocalEmbeddingTests(unittest.TestCase):
@@ -106,9 +106,9 @@ class LocalEmbeddingTests(unittest.TestCase):
         config = EmbeddingConfig(provider='huggingface', model='test')
         client = MagicMock()
         client.embed.return_value = {'data': [{'index': 0, 'embedding': [1., 0.]}]}
-        with patch('router.ChatCompletions'), patch('router.EmbeddingConfig.from_settings', return_value=config):
-            router = DocumentRouter(index_path=Path('index.json'))
-        with patch('router.load_chunks', return_value=['甲']), patch('router.load_index', return_value=[]) as load, patch.object(EmbeddingConfig, 'create_client', return_value=client), patch('router.rank_records', return_value=[]) as rank:
+        with patch('backend.documents.ChatCompletions'), patch('backend.documents.EmbeddingConfig.from_settings', return_value=config):
+            router = DocumentService(index_path=Path('index.json'))
+        with patch('backend.documents.load_chunks', return_value=['甲']), patch('backend.documents.load_index', return_value=[]) as load, patch.object(EmbeddingConfig, 'create_client', return_value=client), patch('backend.documents.rank_records', return_value=[]) as rank:
             self.assertEqual(router._rank('问题'), [])
             load.assert_called_once_with(Path('index.json'), ['甲'], config)
             client.embed.assert_called_once_with('问题')
@@ -125,9 +125,9 @@ class LocalEmbeddingTests(unittest.TestCase):
     def test_cli_query_uses_configured_client(self):
         config = EmbeddingConfig(provider='huggingface', model='test')
         client = MagicMock()
-        with patch('router.ChatCompletions'), patch('router.load_chunks', return_value=['甲']), patch('router.EmbeddingConfig.from_settings', return_value=config):
-            router = DocumentRouter()
-        with patch.object(EmbeddingConfig, 'create_client', return_value=client), patch('router.rank_query', return_value=[]) as rank:
+        with patch('backend.documents.ChatCompletions'), patch('backend.documents.load_chunks', return_value=['甲']), patch('backend.documents.EmbeddingConfig.from_settings', return_value=config):
+            router = DocumentService()
+        with patch.object(EmbeddingConfig, 'create_client', return_value=client), patch('backend.documents.rank_query', return_value=[]) as rank:
             self.assertEqual(router._rank('问题'), [])
             self.assertIs(rank.call_args.args[2], client)
 

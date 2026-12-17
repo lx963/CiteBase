@@ -1,1 +1,1 @@
-"""CiteBase 的 HTTP 接口包。"""
+"""CiteBase 后端：文档索引、检索问答及 HTTP 会话接口。"""

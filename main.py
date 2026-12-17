@@ -8,7 +8,7 @@ from requests import HTTPError, RequestException
 
 from api._common import format_api_error
 from client import User
-from router import DEFAULT_MIN_SIMILARITY, DEFAULT_SOURCE, DocumentRouter
+from backend.documents import DEFAULT_MIN_SIMILARITY, DEFAULT_SOURCE, DocumentService
 
 
 def read_questions() -> Iterator[str]:
@@ -41,7 +41,7 @@ def main() -> None:
         parser.error("问题不能为空")
 
     try:
-        router = DocumentRouter(args.source, min_similarity=args.min_similarity, model=args.model)
+        router = DocumentService(args.source, min_similarity=args.min_similarity, model=args.model)
         user = User(router, role=args.role, context=args.context)
     except (OSError, ValueError) as error:
         raise SystemExit(f"文档问答失败：{error}") from None

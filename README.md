@@ -89,13 +89,13 @@ uv run python main.py "这篇论文的主要结论是什么？" --source "论文
 
 每轮独立计算当前问题与文档块的余弦相似度。达到阈值的块进入重排序，再将排名前三的片段交给回答模型。达标片段不足三条时使用全部达标片段，无达标片段时直接提示证据不足。默认阈值为 `0.4`，可用 `--min-similarity` 调整。
 
-`client.py` 的每个 `User` 实例各自保存角色、背景和对话历史，并直接调用 `router.py`。可以用 `--role` 和 `--context` 配置命令行会话，也可以从 Python 创建用户。
+`client.py` 的每个 `User` 实例各自保存角色、背景和对话历史，并复用 `backend/documents.py` 中的问答实现。可以用 `--role` 和 `--context` 配置命令行会话，也可以从 Python 创建用户。
 
 ```python
 from client import User
-from router import DocumentRouter
+from backend.documents import DocumentService
 
-user = User(DocumentRouter("论文.pdf"), role="学术研究助理", context="我关注实证结果")
+user = User(DocumentService("论文.pdf"), role="学术研究助理", context="我关注实证结果")
 print(user.ask("论文的主要实证结论是什么？"))
 ```
 
@@ -140,3 +140,9 @@ EMBEDDING_LOCAL_FILES_ONLY=true
 服务端切换提供方、模型或版本后，重启服务并重新调用 `POST /initialize`。索引记录提供方、模型和版本，配置不匹配时会重新构建，旧的默认 SiliconFlow 索引仍可使用。替换同一路径中的模型文件时，应删除 `backend/document_index.json` 再初始化。进程内缓存并复用模型，修改模型文件后也需重启进程。
 
 开发验证：`uv run python -m unittest discover -s tests -v`（使用模拟模型，无需下载权重）。
+
+## 后端代码结构
+
+`backend/main.py` 直接管理 FastAPI 会话、角色、背景和对话历史，并调用同包的 `backend/documents.py` 完成文档载入、索引构建、向量检索、重排序及回答生成。后端不再依赖根目录的 `client.py` 或 `router.py`。
+
+命令行入口 `main.py` 和 Python 会话类 `client.User` 复用后端的 `DocumentService`；`router.py` 仅保留旧 Python 导入方式的兼容入口。HTTP 路径、请求体、返回格式和启动命令保持一致。
